@@ -4059,7 +4059,43 @@ function listMenuButtons(){return [...$(listMenuPage==='sort'?'listSortPage':'li
 function focusListMenu(index=0){if(!listMenuOpen)return;const target=listMenuButtons()[index];if(target){void target.offsetWidth;target.focus({preventScroll:true})}}
 function positionListMenu(){if(!listMenuOpen)return;const vp=window.visualViewport,safe=getComputedStyle($('listMenuShield')),inset=side=>parseFloat(safe['padding'+side])||0;const left=(vp?.offsetLeft||0)+12+inset('Left'),top=(vp?.offsetTop||0)+12+inset('Top'),right=(vp?.offsetLeft||0)+(vp?.width||innerWidth)-12-inset('Right'),bottom=(vp?.offsetTop||0)+(vp?.height||innerHeight)-12-inset('Bottom');const anchor=$('listMore').getBoundingClientRect(),width=Math.max(0,Math.min(272,right-left));listMenu.style.width=width+'px';const page=$(listMenuPage==='sort'?'listSortPage':'listMainPage'),height=Math.min(page.scrollHeight,Math.max(0,bottom-top-18));$('listMenuViewport').style.height=height+'px';const total=height+18;const x=Math.max(left,Math.min(anchor.right-width,right-width));let y=anchor.bottom+8;if(y+total>bottom&&anchor.top-total-8>=top)y=anchor.top-total-8;y=Math.max(top,Math.min(y,bottom-total));listMenu.style.left=x+'px';listMenu.style.top=y+'px';listMenu.style.transformOrigin=y<anchor.top?'bottom right':'top right';}
 function setListMenuPage(page,focus=true){listMenuPage=page==='sort'?'sort':'main';listMenu.dataset.page=listMenuPage;for(const [id,name]of [['listMainPage','main'],['listSortPage','sort']]){const active=name===listMenuPage;$(id).inert=!active;$(id).setAttribute('aria-hidden',String(!active));for(const b of $(id).querySelectorAll('button'))b.tabIndex=active?0:-1;}$('listSortOpen').setAttribute('aria-expanded',String(listMenuPage==='sort'));positionListMenu();if(focus)focusListMenu();}
-function openListMenu(){if(listMenuOpen){closeListMenu(true);return;}closeContext();resetNoteGestures();endPlacement(true);clearTimeout(listMenuCloseTimer);listMenuOpen=true;listMenu.hidden=false;$('listMenuShield').hidden=false;listMenu.dataset.visible='false';$('listMore').setAttribute('aria-expanded','true');updateSortMenu();setListMenuPage('main',false);void listMenu.offsetWidth;listMenu.dataset.visible='true';focusListMenu();haptic();}
+// Android's list menu has no source dialog. Track its trigger until the APK
+// reports closure, including when this page is delivered to an older APK by OTA.
+const listTrigger=$('listMore'),listTransparency=matchMedia('(prefers-reduced-transparency:reduce)');
+const reducedListMenu=()=>document.documentElement.dataset.glass==='reduced'||listTransparency.matches;
+let nativeListSession=null;
+function releaseNativeListMenu(){
+ const session=nativeListSession;
+ if(!session||session.handoff||!reducedListMenu()||listTrigger.getAttribute('aria-expanded')!=='true')return;
+ session.handoff=true;
+ window.NativeStore.call('ui.glass.dismiss').catch(()=>{session.handoff=false});
+}
+document.addEventListener('click',event=>{
+ if(!listTrigger.contains(event.target)||!window.NativeStore||typeof window.easybookNativeGlassClosed!=='function')return;
+ if(document.body.matches('.editing,.selecting'))return;
+ if(reducedListMenu()){
+  event.preventDefault();event.stopImmediatePropagation();openListMenu();return;
+ }
+ if(nativeListSession)return;
+ const closed=window.easybookNativeGlassClosed;
+ const session={handoff:false,finish:null};
+ session.finish=()=>{
+  nativeListSession=null;
+  if(window.easybookNativeGlassClosed===onClosed)window.easybookNativeGlassClosed=closed;
+ };
+ function onClosed(command,...args){
+  session.finish();
+  closed(command,...args);
+  if(session.handoff&&!command&&!listMenuOpen&&listTrigger.getClientRects().length)openListMenu();
+ }
+ nativeListSession=session;
+ window.easybookNativeGlassClosed=onClosed;
+},true);
+const listTransparencyObserver=new MutationObserver(releaseNativeListMenu);
+listTransparencyObserver.observe(listTrigger,{attributes:true,attributeFilter:['aria-expanded']});
+listTransparencyObserver.observe(document.documentElement,{attributes:true,attributeFilter:['data-glass']});
+listTransparency.addEventListener('change',releaseNativeListMenu);
+function openListMenu(){nativeListSession?.finish();if(listMenuOpen){closeListMenu(true);return;}closeContext();resetNoteGestures();endPlacement(true);clearTimeout(listMenuCloseTimer);listMenuOpen=true;listMenu.hidden=false;$('listMenuShield').hidden=false;listMenu.dataset.visible='false';$('listMore').setAttribute('aria-expanded','true');updateSortMenu();setListMenuPage('main',false);void listMenu.offsetWidth;listMenu.dataset.visible='true';focusListMenu();haptic();}
 function closeListMenu(restoreFocus=false){if(!listMenuOpen)return;listMenuOpen=false;cancelAnimationFrame(listMenuFocusFrame);listMenu.dataset.visible='false';$('listMenuShield').hidden=true;$('listMore').setAttribute('aria-expanded','false');clearTimeout(listMenuCloseTimer);listMenuCloseTimer=setTimeout(()=>{if(!listMenuOpen)listMenu.hidden=true},window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches?0:140);if(restoreFocus&&!$('listMore').hidden)$('listMore').focus({preventScroll:true});}
 for(const b of document.querySelectorAll('[data-note-sort]'))b.onclick=()=>selectNoteSort(b.dataset.noteSort);
 $('listSortOpen').onclick=()=>setListMenuPage('sort');$('listSortBack').onclick=()=>setListMenuPage('main');
