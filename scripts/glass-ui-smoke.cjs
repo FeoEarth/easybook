@@ -90,12 +90,12 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  await page.evaluate(id=>window.easybookNativeGlassCommand(id),menuItems[3].id);
  await page.waitForFunction(()=>window.toolbarUpdate?.visible===false);
  assert.equal(await page.locator('#formatbar.native-toolbar-mounted').count(),0,'the native toolbar yields to the link modal');
- const linkDialog=page.locator('#linkDialog'),linkInput=page.locator('#linkUrl');
- await linkDialog.waitFor({state:'visible'});
+ const noteLinkDialog=page.locator('#noteLinkDialog'),linkInput=page.locator('#linkUrl');
+ await noteLinkDialog.waitFor({state:'visible'});
  await page.setViewportSize({width:320,height:300});
- await bounds('#linkDialog');
- assert.equal(await linkDialog.evaluate(dialog=>getComputedStyle(dialog).backdropFilter),'blur(24px) saturate(0.55)');
- assert.deepEqual(await linkDialog.locator('.dialog-actions button').evaluateAll(buttons=>buttons.map(button=>getComputedStyle(button).textAlign)),['center','center']);
+ await bounds('#noteLinkDialog');
+ assert.equal(await noteLinkDialog.evaluate(dialog=>getComputedStyle(dialog).backdropFilter),'blur(24px) saturate(0.55)');
+ assert.deepEqual(await noteLinkDialog.locator('.dialog-actions button').evaluateAll(buttons=>buttons.map(button=>getComputedStyle(button).textAlign)),['center','center']);
  await linkInput.fill('https://');
  await linkInput.press('Enter');
  await page.locator('#linkError').waitFor({state:'visible'});
@@ -105,7 +105,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  await linkInput.fill('https://example.test/notes');
  assert.equal(await linkInput.getAttribute('aria-invalid'),null);
  await linkInput.press('Enter');
- await linkDialog.waitFor({state:'hidden'});
+ await noteLinkDialog.waitFor({state:'hidden'});
  await page.locator('#richEditor a[href="https://example.test/notes"]').waitFor();
  await page.waitForFunction(()=>window.toolbarUpdate?.visible);
  await page.evaluate(()=>{
@@ -114,11 +114,11 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  });
  await page.waitForFunction(()=>window.capturedLinkMenu);
  await page.evaluate(id=>window.easybookNativeGlassCommand(id,'https://bad.test:invalid'),menuItems[3].id);
- assert.equal(await linkDialog.evaluate(dialog=>dialog.classList.contains('native-glass-source')),true,'a stale attachment command cannot close the active link dialog');
+ assert.equal(await noteLinkDialog.evaluate(dialog=>dialog.classList.contains('native-glass-source')),true,'a stale attachment command cannot close the active link dialog');
  await page.evaluate(()=>window.easybookNativeGlassCommand(window.capturedLinkMenu.items[0].id,'https://bad.test:invalid'));
  await page.locator('#linkError').waitFor({state:'visible'});
  assert.equal(await linkInput.inputValue(),'https://bad.test:invalid','a rejected native value remains available for correction');
- await linkDialog.locator('[data-close]').click();
+ await noteLinkDialog.locator('[data-close]').click();
  await page.evaluate(()=>{window.acceptLinkMenu=false});
  await openAttachment();
  await page.waitForFunction(()=>document.getElementById('nativeAttachmentMenu').classList.contains('native-glass-source'));
@@ -137,7 +137,16 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  await page.waitForFunction(()=>!document.getElementById('nativeAttachmentMenu').classList.contains('native-glass-source'));
  assert.equal(await page.evaluate(()=>window.menuRequests.length),beforeRejection,'failure of a closed modal does not open the list menu');
  const cdp=await page.context().newCDPSession(page);
+ await openAttachment();
+ await page.waitForFunction(()=>document.getElementById('nativeAttachmentMenu').classList.contains('native-glass-source'));
+ await page.evaluate(()=>{window.menuDismissed=false});
  await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+ await page.waitForFunction(()=>window.menuDismissed);
+ await page.evaluate(()=>window.easybookNativeGlassClosed(false));
+ await attachmentMenu.waitFor({state:'visible'});
+ assert.equal(await attachmentMenu.evaluate(dialog=>dialog.open),true,'changing transparency keeps the current menu open');
+ assert.equal(await attachmentMenu.evaluate(dialog=>getComputedStyle(dialog).backdropFilter),'none');
+ await attachmentMenu.locator('[data-close]').click();
  const requestCount=await page.evaluate(()=>window.menuRequests.length);
  await openAttachment();
  await attachmentMenu.waitFor({state:'visible'});
@@ -145,6 +154,21 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  assert.equal(await attachmentMenu.evaluate(dialog=>dialog.classList.contains('native-anchored-menu')||!!dialog.style.top),false,'the Web menu starts without stale native bounds');
  assert.equal(await page.evaluate(()=>window.menuRequests.length),requestCount,'reduced transparency keeps the menu in WebView');
  await attachmentMenu.locator('[data-close]').click();
+ await cdp.send('Emulation.setEmulatedMedia',{features:[]});
+ await page.waitForFunction(()=>!matchMedia('(prefers-reduced-transparency: reduce)').matches);
+ await page.evaluate(()=>{
+  window.acceptLinkMenu=true;
+  window.capturedLinkMenu=null;
+  window.menuDismissed=false;
+  document.getElementById('toolbarLink').click();
+ });
+ await page.waitForFunction(()=>window.capturedLinkMenu);
+ await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+ await page.waitForFunction(()=>window.menuDismissed);
+ await page.evaluate(()=>window.easybookNativeGlassClosed(false,'https://partial'));
+ await noteLinkDialog.waitFor({state:'visible'});
+ assert.equal(await linkInput.inputValue(),'https://partial','the Web input retains the native draft');
+ await noteLinkDialog.locator('[data-close]').click();
  await cdp.send('Emulation.setEmulatedMedia',{features:[]});
  // Layout-only preview fixture: a tall image and all Android action controls.
  for(const size of [{width:320,height:640},{width:640,height:320}]){
@@ -178,7 +202,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  for(const mode of ['normal','reduced']){
   await page.evaluate(mode=>document.documentElement.dataset.glass=mode,mode);
   const values=await page.evaluate(()=>[...document.querySelectorAll('.ui-material,.glass')].map(e=>({id:e.id,blur:getComputedStyle(e).backdropFilter,fill:getComputedStyle(e).backgroundColor})));
-  assert.ok(values.length>10);assert.ok(values.every(v=>v.blur===(mode==='reduced'?'none':v.id==='linkDialog'?'blur(24px) saturate(0.55)':'blur(24px) saturate(1.35)')),JSON.stringify(values));
+  assert.ok(values.length>10);assert.ok(values.every(v=>v.blur===(mode==='reduced'?'none':v.id==='noteLinkDialog'?'blur(24px) saturate(0.55)':'blur(24px) saturate(1.35)')),JSON.stringify(values));
  }
  await page.emulateMedia({reducedMotion:'reduce'});
  assert.equal(await page.locator('#createFolder').evaluate(e=>getComputedStyle(e).transitionDuration),'0s');

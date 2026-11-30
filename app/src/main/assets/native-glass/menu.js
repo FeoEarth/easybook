@@ -1,13 +1,15 @@
 // Android-only semantic adapter. Business handlers, editor selection and data stay in WebView.
 (()=>{
  const $=id=>document.getElementById(id),button=$('listMore');if(!button)return;
- let bypass=false,queued=false,source=null,active=false,dismissRequested=false,serial=0,actions=new Map(),acting=false,anchorKey='',fallbackSource=null,fallbackKey='';
+ let bypass=false,queued=false,source=null,active=false,dismissRequested=false,retainSource=false,serial=0,actions=new Map(),acting=false,anchorKey='',fallbackSource=null,fallbackKey='';
  const blocked=new WeakSet();
  const reducedTransparency=matchMedia('(prefers-reduced-transparency:reduce)');
  const useWebMenu=()=>document.documentElement.dataset.glass==='reduced'||reducedTransparency.matches;
  const style=document.createElement('style');style.textContent='.native-glass-source{visibility:hidden!important}.native-glass-source::backdrop{background:transparent!important}#contextDialog.native-glass-source{visibility:visible!important}#contextDialog.native-glass-source .context-actions{visibility:hidden!important}.native-anchored-menu{position:fixed!important;right:auto!important;bottom:auto!important;margin:0!important;overflow:auto!important;width:min(292px,calc(100vw - 24px))!important}';document.head.append(style);
  // Protected historical format layout is never flattened into native menu items.
- const managed=['linkDialog','menuDialog','contextDialog','folderMenu','folderMoveDialog','nativeAttachmentMenu','nativeHighlightPalette','syncChoiceDialog','syncRecordActions'];
+ const linkDialog=$('noteLinkDialog')||$('linkDialog');
+ const managed=[linkDialog?.id,'menuDialog','contextDialog','folderMenu','folderMoveDialog','nativeAttachmentMenu','nativeHighlightPalette','syncChoiceDialog','syncRecordActions'].filter(Boolean);
+ window.easybookNativeGlassLiveTransparency=true;
  const clearAnchor=target=>{
   if(!target.classList.contains('native-anchored-menu'))return;
   target.classList.remove('native-anchored-menu');
@@ -79,8 +81,9 @@
  function discover(){
   for(const id of managed){const d=$(id);if(d&&!d.open)blocked.delete(d)}
   if(source){
-   if(!source.open&&!dismissRequested){
+   if((!source.open||useWebMenu())&&!dismissRequested){
     dismissRequested=true;
+    retainSource=source.open;
     const closing=source;
     window.NativeStore.call('ui.glass.dismiss').catch(()=>{if(source===closing)window.easybookNativeGlassFallback()});
    }
@@ -89,8 +92,8 @@
   if(active||useWebMenu())return;
   const dialog=managed.map($).filter(d=>d?.open&&d.dataset.state!=='closing'&&!blocked.has(d)).at(-1);if(!dialog)return;
   const items=describe(dialog);if(!items)return;
-  source=dialog;dismissRequested=false;anchorKey='';const bounds=anchor(dialog);if(bounds)positionFallback(dialog,bounds);const rect=(dialog.id==='contextDialog'?$('contextSurface'):dialog).getBoundingClientRect();
-  const kind=dialog.id==='contextDialog'?'context':dialog.id==='linkDialog'?'link':dialog.id==='moveDialog'||dialog.id==='folderMoveDialog'?'move':dialog.id==='nativeAttachmentMenu'?'attachment':dialog.id==='nativeHighlightPalette'?'palette':'actions';
+  source=dialog;dismissRequested=false;retainSource=false;anchorKey='';const bounds=anchor(dialog);if(bounds)positionFallback(dialog,bounds);const rect=(dialog.id==='contextDialog'?$('contextSurface'):dialog).getBoundingClientRect();
+  const kind=dialog.id==='contextDialog'?'context':dialog===linkDialog?'link':dialog.id==='moveDialog'||dialog.id==='folderMoveDialog'?'move':dialog.id==='nativeAttachmentMenu'?'attachment':dialog.id==='nativeHighlightPalette'?'palette':'actions';
   const title=(dialog.querySelector('h2')?.textContent||(dialog.id==='contextDialog'?$('contextTitle').textContent:'操作')).slice(0,120);
   // Hide only the duplicated container, retaining its DOM, modal lifetime and handlers.
   dialog.classList.add('native-glass-source');active=true;
@@ -100,15 +103,24 @@
  }
  window.easybookNativeGlassFallback=()=>{
   active=false;
-  if(source){blocked.add(source);fallbackSource=source.open?source:null;fallbackKey='';restore();if(source.id==='linkDialog'&&source.open)$('linkUrl').focus();source=null;actions.clear();schedule();return}
+  if(source){if(source.open)blocked.add(source);fallbackSource=source.open?source:null;fallbackKey='';restore();if(source===linkDialog&&source.open)$('linkUrl').focus();source=null;actions.clear();schedule();return}
   bypass=true;button.click();bypass=false;
  };
- window.easybookNativeGlassClosed=command=>{
+ window.easybookNativeGlassClosed=(command,draft)=>{
   active=false;
   if(command)return;
   const previous=source;source=null;actions.clear();
+  if(retainSource&&previous?.open){
+   blocked.add(previous);
+   restore(previous);clearAnchor(previous);
+   if(previous===linkDialog){
+    if(typeof draft==='string')$('linkUrl').value=draft;
+    $('linkUrl').focus();
+   }
+   return;
+  }
   if(previous?.id==='nativeAttachmentMenu')window.easybookRich?.releaseSelection();
-  if(previous?.open){blocked.add(previous);if(previous.id==='moveDialog')$('moveCancel').click();else previous.close()}
+  if(previous?.open){if(previous.id==='moveDialog')$('moveCancel').click();else previous.close()}
   restore(previous);
  };
  const commands={layout:'viewToggle',select:'selectNotes',checklist:'template'};
@@ -117,7 +129,7 @@
   active=false;acting=true;
   const previous=source;source=null;
   const element=previous?(previous.open?actions.get(id):null):(commands[id]?$(commands[id]):id==='sort-title'?document.querySelector('[data-note-sort="title"]'):id==='sort-updated'?document.querySelector('[data-note-sort="updated"]'):null);
-  const link=previous?.id==='linkDialog';
+  const link=previous!==null&&previous===linkDialog;
   actions.clear();
   if(element?.isConnected&&!element.disabled){
    if(link)$('linkUrl').value=value||'';

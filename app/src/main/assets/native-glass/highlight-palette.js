@@ -37,7 +37,7 @@ window.installEasybookHighlightPalette=(rich,high,arrow,cluster)=>{
  };
  panel.addEventListener('close',()=>{
   arrow.setAttribute('aria-expanded','false');opening=false;
-  if(!['formatDialog','linkDialog','markdownDialog','nativeAttachmentMenu'].some(id=>$(id)?.open))rich.releaseSelection();
+  if(!['formatDialog','noteLinkDialog','linkDialog','markdownDialog','nativeAttachmentMenu'].some(id=>$(id)?.open))rich.releaseSelection();
   if(focused&&document.body.classList.contains('editing')&&!rich.isComposing()&&!document.querySelector('dialog[open]'))rich.editor.commands.focus(undefined,{scrollIntoView:false});
   window.dispatchEvent(new Event('easybook-highlight-palette-closed'));
  });
