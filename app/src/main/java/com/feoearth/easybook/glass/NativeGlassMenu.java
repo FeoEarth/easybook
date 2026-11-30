@@ -151,7 +151,7 @@ public final class NativeGlassMenu {
         // Keep native URL input and IME alive while safe-area/keyboard bounds move.
         root.post(()->{if(!isShowing()||closing)return;
             FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)surface.getLayoutParams();
-            int available=Math.max(dp(100),web.getHeight()-dp(24));
+            int available=Math.max(1,web.getHeight()-dp(24));
             if(linkPanel())lp.width=Math.max(1,Math.min(dp(344),web.getWidth()-dp(24)));
             rows.measure(View.MeasureSpec.makeMeasureSpec(lp.width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(available,View.MeasureSpec.AT_MOST));
             lp.height=Math.min(rows.getMeasuredHeight(),available);
@@ -281,17 +281,27 @@ public final class NativeGlassMenu {
         LinearLayout.LayoutParams cancelParams=new LinearLayout.LayoutParams(0,dp(46),1);cancelParams.setMarginEnd(dp(8));actions.addView(cancel,cancelParams);
         actions.addView(save,new LinearLayout.LayoutParams(0,dp(46),1));
         cancel.setOnClickListener(v->dismiss(false));
-        Runnable submit=()->{
-            String url=linkInput.getText().toString().trim();
-            if(!url.regionMatches(true,0,"https://",0,8)&&!url.regionMatches(true,0,"http://",0,7)){
-                linkInput.setError("请输入 http 或 https 地址");return;
-            }
-            command(item.optString("id"));
-        };
+        Runnable submit=()->submitLink(item.optString("id"));
         save.setOnClickListener(v->submit.run());
         linkInput.setOnEditorActionListener((view,action,event)->{
             if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
             submit.run();return true;
+        });
+    }
+    private void submitLink(String id){
+        EditText field=linkInput;
+        if(field==null||closing||!valid.getAsBoolean())return;
+        String url=field.getText().toString().trim();
+        String error="请输入有效的 HTTP 或 HTTPS 地址";
+        if(!url.regionMatches(true,0,"https://",0,8)&&!url.regionMatches(true,0,"http://",0,7)){
+            field.setError(error);
+            return;
+        }
+        // Apply the Web form's URL constraint without changing its current value.
+        web.evaluateJavascript("(()=>{const input=document.getElementById('linkUrl')?.cloneNode();"
+            +"if(!input)return false;input.value="+JSONObject.quote(url)+";return input.validity.valid})()",result->{
+            if(linkInput!=field||closing||!valid.getAsBoolean()||!url.equals(field.getText().toString().trim()))return;
+            if("true".equals(result))command(id);else field.setError(error);
         });
     }
     public void dismiss(boolean immediate){

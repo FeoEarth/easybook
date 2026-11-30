@@ -55,7 +55,13 @@ final class FormatGlassFrame {
         // The focused search input belongs to the main WebView. Hiding only the
         // projected controls leaves an opaque glass lens over the keyboard UI.
         if(dock&&"DockSearch".equals(slotPrefix)&&args.optBoolean("focused")){clear();state=null;return;}
-        if(broken||!root.isHardwareAccelerated()||((PowerManager)activity.getSystemService(Activity.POWER_SERVICE)).isPowerSaveMode()){clear();if(valid.getAsBoolean())web.evaluateJavascript("window.easybook"+prefix()+"SurfaceFallback&&window.easybook"+prefix()+"SurfaceFallback()",null);return;}
+        boolean powerSaving=activity.getSystemService(PowerManager.class).isPowerSaveMode();
+        if(dock&&powerSaving){
+            clear();state=null;
+            if(valid.getAsBoolean())web.evaluateJavascript("window.easybookSetDockPowerSaveMode?.(true)",null);
+            return;
+        }
+        if(broken||!root.isHardwareAccelerated()||powerSaving){clear();if(valid.getAsBoolean())web.evaluateJavascript("window.easybook"+prefix()+"SurfaceFallback&&window.easybook"+prefix()+"SurfaceFallback()",null);return;}
         boolean newDark=args.optBoolean("dark");
         if(glass!=null&&dark!=newDark)dispose();
         state=args;if(args.has("content"))content=args.optJSONObject("content");
