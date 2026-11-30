@@ -54,26 +54,39 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  ]);
  await attachmentMenu.locator('[data-close]').click();
  await page.evaluate(()=>{
+  window.menuRequests=[];
   window.NativeStore={call:async(method,args)=>{
    if(method==='ui.glass.toolbar'){
     window.toolbarUpdate=args;
     return {accepted:true};
    }
-   const accepted=method==='ui.glass.menu'&&args?.kind==='attachment';
-   if(accepted)window.capturedAttachmentMenu=args;
-   return {accepted};
+   if(method==='ui.glass.menu')window.menuRequests.push(args.kind);
+   if(method==='ui.glass.dismiss')window.menuDismissed=true;
+   if(method==='ui.glass.menu'&&args.kind==='attachment'){
+    window.capturedAttachmentMenu=args;
+    if(window.holdAttachmentMenu)return new Promise(resolve=>{window.replyToAttachmentMenu=resolve});
+    return {accepted:true};
+   }
+   if(method==='ui.glass.menu'&&args.kind==='link'&&window.acceptLinkMenu){
+    window.capturedLinkMenu=args;
+    return {accepted:true};
+   }
+   return {accepted:false};
   }};
  });
  await page.addScriptTag({content:fs.readFileSync('app/src/main/assets/native-glass/menu.js','utf8')});
- await page.locator('#attachmentButton').click();
- await page.waitForFunction(()=>window.capturedAttachmentMenu?.kind==='attachment');
- const menuItems=await page.evaluate(()=>window.capturedAttachmentMenu.items);
- assert.deepEqual(menuItems.slice(0,5).map(({icon,label})=>({icon,label})),attachmentItems.map(({icon,label})=>({icon,label})));
- assert.equal(menuItems.length,6,'the close button stays out of the bridged action list');
  await page.addScriptTag({content:fs.readFileSync('app/src/main/assets/native-glass/toolbar-surface.js','utf8')});
  await page.waitForFunction(()=>window.toolbarUpdate?.visible);
  await page.evaluate(()=>window.easybookToolbarSurfaceReady(window.toolbarUpdate.revision));
  assert.equal(await page.locator('#formatbar.native-toolbar-mounted').count(),1);
+ const openAttachment=()=>page.evaluate(()=>document.getElementById('attachmentButton').click());
+ await openAttachment();
+ await page.waitForFunction(()=>window.capturedAttachmentMenu?.kind==='attachment');
+ const menuItems=await page.evaluate(()=>window.capturedAttachmentMenu.items);
+ assert.deepEqual(menuItems.slice(0,5).map(({icon,label})=>({icon,label})),attachmentItems.map(({icon,label})=>({icon,label})));
+ assert.equal(menuItems.length,6,'the close button stays out of the bridged action list');
+ await page.waitForFunction(()=>window.toolbarUpdate?.visible===false);
+ assert.equal(await page.locator('#formatbar.native-toolbar-mounted').count(),0,'the native toolbar yields to the attachment modal');
  await page.evaluate(id=>window.easybookNativeGlassCommand(id),menuItems[3].id);
  await page.waitForFunction(()=>window.toolbarUpdate?.visible===false);
  assert.equal(await page.locator('#formatbar.native-toolbar-mounted').count(),0,'the native toolbar yields to the link modal');
@@ -83,11 +96,56 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  await bounds('#linkDialog');
  assert.equal(await linkDialog.evaluate(dialog=>getComputedStyle(dialog).backdropFilter),'blur(24px) saturate(0.55)');
  assert.deepEqual(await linkDialog.locator('.dialog-actions button').evaluateAll(buttons=>buttons.map(button=>getComputedStyle(button).textAlign)),['center','center']);
+ await linkInput.fill('https://');
+ await linkInput.press('Enter');
+ await page.locator('#linkError').waitFor({state:'visible'});
+ assert.equal(await linkInput.getAttribute('aria-invalid'),'true');
+ assert.equal(await linkInput.inputValue(),'https://');
+ assert.equal(await page.locator('#richEditor a').count(),0,'an incomplete URL is never inserted');
  await linkInput.fill('https://example.test/notes');
+ assert.equal(await linkInput.getAttribute('aria-invalid'),null);
  await linkInput.press('Enter');
  await linkDialog.waitFor({state:'hidden'});
  await page.locator('#richEditor a[href="https://example.test/notes"]').waitFor();
  await page.waitForFunction(()=>window.toolbarUpdate?.visible);
+ await page.evaluate(()=>{
+  window.acceptLinkMenu=true;
+  document.getElementById('toolbarLink').click();
+ });
+ await page.waitForFunction(()=>window.capturedLinkMenu);
+ await page.evaluate(id=>window.easybookNativeGlassCommand(id,'https://bad.test:invalid'),menuItems[3].id);
+ assert.equal(await linkDialog.evaluate(dialog=>dialog.classList.contains('native-glass-source')),true,'a stale attachment command cannot close the active link dialog');
+ await page.evaluate(()=>window.easybookNativeGlassCommand(window.capturedLinkMenu.items[0].id,'https://bad.test:invalid'));
+ await page.locator('#linkError').waitFor({state:'visible'});
+ assert.equal(await linkInput.inputValue(),'https://bad.test:invalid','a rejected native value remains available for correction');
+ await linkDialog.locator('[data-close]').click();
+ await page.evaluate(()=>{window.acceptLinkMenu=false});
+ await openAttachment();
+ await page.waitForFunction(()=>document.getElementById('nativeAttachmentMenu').classList.contains('native-glass-source'));
+ await page.evaluate(()=>window.easybookNativeGlassClosed(false));
+ assert.equal(await attachmentMenu.evaluate(dialog=>dialog.classList.contains('native-glass-source')),false,'closing releases the Web dialog before it can reopen');
+ await page.evaluate(()=>{window.holdAttachmentMenu=true;window.menuDismissed=false});
+ await openAttachment();
+ await page.waitForFunction(()=>window.replyToAttachmentMenu);
+ const beforeRejection=await page.evaluate(()=>window.menuRequests.length);
+ await attachmentMenu.evaluate(dialog=>dialog.close());
+ await page.waitForFunction(()=>window.menuDismissed);
+ await page.evaluate(()=>{
+  window.holdAttachmentMenu=false;
+  window.replyToAttachmentMenu({accepted:false});
+ });
+ await page.waitForFunction(()=>!document.getElementById('nativeAttachmentMenu').classList.contains('native-glass-source'));
+ assert.equal(await page.evaluate(()=>window.menuRequests.length),beforeRejection,'failure of a closed modal does not open the list menu');
+ const cdp=await page.context().newCDPSession(page);
+ await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});
+ const requestCount=await page.evaluate(()=>window.menuRequests.length);
+ await openAttachment();
+ await attachmentMenu.waitFor({state:'visible'});
+ assert.equal(await attachmentMenu.evaluate(dialog=>getComputedStyle(dialog).backdropFilter),'none');
+ assert.equal(await attachmentMenu.evaluate(dialog=>dialog.classList.contains('native-anchored-menu')||!!dialog.style.top),false,'the Web menu starts without stale native bounds');
+ assert.equal(await page.evaluate(()=>window.menuRequests.length),requestCount,'reduced transparency keeps the menu in WebView');
+ await attachmentMenu.locator('[data-close]').click();
+ await cdp.send('Emulation.setEmulatedMedia',{features:[]});
  // Layout-only preview fixture: a tall image and all Android action controls.
  for(const size of [{width:320,height:640},{width:640,height:320}]){
   await page.setViewportSize(size);
@@ -108,7 +166,6 @@ const {chromium}=require('playwright'),fs=require('node:fs'),assert=require('nod
  await page.locator('#activityEntry').click();await page.waitForTimeout(280);await bounds('#syncActivity .sync-nav');
  await page.locator('#syncBack').click();await page.waitForTimeout(280);assert.equal(await page.locator('#settingsCategory-sync').isVisible(),true,'Returning from sync activity restores the Sync settings category');
  // System-level transparency reduction must also win over dark theme tokens.
- const cdp=await page.context().newCDPSession(page);
  for(const theme of ['light','dark']){
   await page.evaluate(t=>{document.documentElement.dataset.theme=t;document.documentElement.dataset.glass='normal'},theme);
   await cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-transparency',value:'reduce'}]});

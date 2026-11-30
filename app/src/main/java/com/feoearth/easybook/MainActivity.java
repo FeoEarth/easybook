@@ -5,6 +5,7 @@ import android.content.*;
 import android.content.res.Configuration;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.webkit.*;
 import android.net.Uri;
 import android.view.*;
@@ -23,6 +24,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private LaunchAnimation launchAnimation;
     public com.feoearth.easybook.glass.NativeGlassMenu nativeGlass;
+    private BroadcastReceiver glassPowerReceiver;
     private long glassGeneration=-1;
     private android.widget.FrameLayout safeArea;
     private AgentBrowserClient agentBrowser;
@@ -76,6 +78,11 @@ public class MainActivity extends Activity {
     }
     void accountChanged(){runOnUiThread(()->{if(!destroyed&&!serverSwitching&&repository.isActiveProfile()&&ready&&web!=null&&LOCAL.equals(web.getUrl()))web.evaluateJavascript("window.easybookAccountChanged&&window.easybookAccountChanged()",null);});}
     private static final String LOCAL = "https://appassets.androidplatform.net/index.html";
+    private void updateDockPowerMode() {
+        if(nativeGlass==null||destroyed||!ready||!LOCAL.equals(web.getUrl()))return;
+        boolean saving=getSystemService(PowerManager.class).isPowerSaveMode();
+        web.evaluateJavascript("window.easybookSetDockPowerSaveMode?.("+saving+")",null);
+    }
     private boolean systemDark() { return AppAppearance.systemDark(getResources().getConfiguration()); }
     boolean agentBrowserDark() { return darkAppearance(); }
     private boolean darkAppearance() { return AppAppearance.dark(AppAppearance.mode(this), systemDark()); }
@@ -142,13 +149,19 @@ public class MainActivity extends Activity {
             web.setOnScrollChangeListener((v,x,y,oldX,oldY)->nativeGlass.refreshBackdrop());
             nativeGlass.backdrop.addView(web,new android.widget.FrameLayout.LayoutParams(-1,-1));
             safeArea.addView(nativeGlass.backdrop,new android.widget.FrameLayout.LayoutParams(-1,-1));
-            safeArea.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(nativeGlass!=null && (r-l!=or-ol||b-t!=ob-ot))nativeGlass.onBoundsChanged();});
+            // The WebView's measured bounds include the safe-area and IME padding.
+            web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+                if(l!=ol||t!=ot||r!=or||b!=ob)nativeGlass.onBoundsChanged();
+            });
+            glassPowerReceiver=new BroadcastReceiver(){
+                @Override public void onReceive(Context context,Intent intent){updateDockPowerMode();}
+            };
+            registerReceiver(glassPowerReceiver,new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),Context.RECEIVER_NOT_EXPORTED);
         }else safeArea.addView(web, new android.widget.FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (android.os.Build.VERSION.SDK_INT >= 30) safeArea.setOnApplyWindowInsetsListener((v, insets) -> {
             android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-            if(nativeGlass!=null && (v.getPaddingLeft()!=bars.left || v.getPaddingTop()!=bars.top || v.getPaddingRight()!=bars.right || v.getPaddingBottom()!=Math.max(bars.bottom,ime.bottom)))nativeGlass.onBoundsChanged();
             v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
             web.evaluateJavascript("window.setKeyboardVisible && window.setKeyboardVisible(" + insets.isVisible(WindowInsets.Type.ime()) + ")", null);
             return WindowInsets.CONSUMED;
@@ -629,7 +642,10 @@ public class MainActivity extends Activity {
             case "ui.ready":runOnUiThread(()->{
                 if(destroyed||generation!=documentGeneration)return;
                 ready=true;
-                if(nativeGlass!=null)web.evaluateJavascript("window.EasybookNativeUiReady=true;window.easybookSyncDockSearchSurface?.()",null);
+                if(nativeGlass!=null){
+                    updateDockPowerMode();
+                    web.evaluateJavascript("window.EasybookNativeUiReady=true;window.easybookSyncDockSearchSurface?.()",null);
+                }
                 refreshAppearance(systemDark());
                 if(launchAnimation!=null)launchAnimation.revealWhenDrawn(web);
                 if(updateUiReady)webOta.ready();
@@ -782,9 +798,9 @@ public class MainActivity extends Activity {
         if (!ready) {super.onBackPressed(); return;}
         web.evaluateJavascript("window.handleBack()", handled -> {if (!"true".equals(handled)) MainActivity.super.onBackPressed();});
     }
-    @Override protected void onResume(){super.onResume();if(ready&&LOCAL.equals(web.getUrl()))web.evaluateJavascript("window.easybookAgentBrowserChanged?.()",null);refreshAppearance(systemDark());if(nativeAccount!=null){nativeAccount.resume();accountChanged();}}
+    @Override protected void onResume(){super.onResume();if(ready&&LOCAL.equals(web.getUrl()))web.evaluateJavascript("window.easybookAgentBrowserChanged?.()",null);updateDockPowerMode();refreshAppearance(systemDark());if(nativeAccount!=null){nativeAccount.resume();accountChanged();}}
     @Override protected void onPause() { if(localAiEngine!=null)localAiEngine.cancel();if(security!=null)security.dismissConnection(); if(nativeGlass!=null)nativeGlass.dismiss(true);web.evaluateJavascript("window.EasybookVideo?.pauseAll();window.persistNow && window.persistNow()", null); super.onPause(); }
-    @Override protected void onDestroy() { if(launchAnimation!=null)launchAnimation.remove(); if(agentBrowser!=null)agentBrowser.close(false); hideVideoFullscreen(); if(nativeAccount!=null){nativeAccount.cancel();nativeAccount.shutdownAiStream();} if(localAiEngine!=null)localAiEngine.shutdown();if(localAiModels!=null)localAiModels.shutdown();if(localAiRuntime!=null)localAiRuntime.shutdown(); if(security!=null)security.dismissConnection(); if(connectivity!=null&&networkCallback!=null)connectivity.unregisterNetworkCallback(networkCallback); if(nativeGlass!=null){nativeGlass.clearFormatFrame();nativeGlass.dismiss(true);}ready=false; destroyed=true;if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))WebViewCompat.removeWebMessageListener(web,"EasybookNative");web.destroy();if(appUpdater!=null)appUpdater.shutdown();vmIo.shutdownNow();dockIo.shutdown();io.shutdown();super.onDestroy(); }
+    @Override protected void onDestroy() { if(glassPowerReceiver!=null)unregisterReceiver(glassPowerReceiver);if(launchAnimation!=null)launchAnimation.remove(); if(agentBrowser!=null)agentBrowser.close(false); hideVideoFullscreen(); if(nativeAccount!=null){nativeAccount.cancel();nativeAccount.shutdownAiStream();} if(localAiEngine!=null)localAiEngine.shutdown();if(localAiModels!=null)localAiModels.shutdown();if(localAiRuntime!=null)localAiRuntime.shutdown(); if(security!=null)security.dismissConnection(); if(connectivity!=null&&networkCallback!=null)connectivity.unregisterNetworkCallback(networkCallback); if(nativeGlass!=null){nativeGlass.clearFormatFrame();nativeGlass.dismiss(true);}ready=false; destroyed=true;if(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))WebViewCompat.removeWebMessageListener(web,"EasybookNative");web.destroy();if(appUpdater!=null)appUpdater.shutdown();vmIo.shutdownNow();dockIo.shutdown();io.shutdown();super.onDestroy(); }
 }
 
 

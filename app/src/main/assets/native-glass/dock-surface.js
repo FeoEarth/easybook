@@ -5,10 +5,15 @@
  const controls=[nav.querySelector('.searchbar'),document.getElementById('createFolder'),document.getElementById('newTop')],names=['DockSearch','DockFolder','DockCompose'];
  const slots=controls.map((element,slot)=>({element,slot,ready:false,mounted:false,last:'',revision:0,signature:''}));
  const darkScheme=matchMedia('(prefers-color-scheme:dark)'),reducedTransparency=matchMedia('(prefers-reduced-transparency:reduce)');
- let queued=false,dirty=true,content=null,disabled=false,group='';
+ let queued=false,dirty=true,content=null,disabled=false,powerSaving=false,group='';
  function hide(state){state.ready=false;state.mounted=false;if(state.element.classList.contains('native-dock-mounted'))state.element.classList.remove('native-dock-mounted');if(state.last&&state.last!=='closed'){state.last='closed';state.signature='';window.NativeStore.call('ui.glass.dock',{slot:state.slot,visible:false}).catch(()=>{})}}
  function clearSurfaces(){group='';slots.forEach(hide)}
  function fallback(){if(disabled)return;disabled=true;clearSurfaces()}
+ window.easybookSetDockPowerSaveMode=enabled=>{
+  if(powerSaving===enabled)return;
+  powerSaving=enabled;
+  if(enabled)clearSurfaces();else schedule();
+ };
  function dockVisible(){const style=getComputedStyle(nav);return !nav.hidden&&!document.body.dataset.settingsDetail&&style.display!=='none'&&style.visibility!=='hidden'}
  function hideDock(){
   if(document.activeElement===search)search.blur();
@@ -38,7 +43,7 @@
   if(!window.EasybookNativeUiReady)return;
   if(!dockVisible()){hideDock();return}
   const searchFocused=document.activeElement===search;document.body.classList.toggle('native-dock-searching',searchFocused);
-  const vp=window.visualViewport,blocked=disabled||document.hidden||searchFocused||document.querySelector('dialog[open]')||document.documentElement.dataset.glass==='reduced'||reducedTransparency.matches||Math.abs((vp?.scale||1)-1)>.01;
+  const vp=window.visualViewport,blocked=disabled||powerSaving||document.hidden||searchFocused||document.querySelector('dialog[open]')||document.documentElement.dataset.glass==='reduced'||reducedTransparency.matches||Math.abs((vp?.scale||1)-1)>.01;
   if(blocked){clearSurfaces();return}
   const visible=[];
   for(const state of slots){
@@ -61,7 +66,8 @@
    const corner=Math.min(rect.width/2,rect.height/2,parseFloat(css.borderTopLeftRadius)||0);
    const params={slot:state.slot,visible:true,focused:false,left:rect.left-(vp?.offsetLeft||0),top:rect.top-(vp?.offsetTop||0),width:rect.width,height:rect.height,viewportWidth:vp?.width||document.documentElement.clientWidth,dark,opacity:state.mounted?1:Number(css.opacity),corner,mounted:state.mounted,revision:state.revision};
    const key=JSON.stringify(params);if(key===state.last&&!changed)continue;state.last=key;if(changed||!state.mounted)params.content=content;
-   window.NativeStore.call('ui.glass.dock',params).then(r=>{if(!r.accepted)fallback()}).catch(fallback);
+   const rejected=()=>{if(state.last!=='closed'&&state.revision===params.revision)fallback()};
+   window.NativeStore.call('ui.glass.dock',params).then(r=>{if(!r.accepted)rejected()}).catch(rejected);
   }
  }
  function schedule(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;sync();if(slots.some(s=>s.mounted))window.NativeStore.call('ui.glass.invalidate').catch(()=>{})})}
