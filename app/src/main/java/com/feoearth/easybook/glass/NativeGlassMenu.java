@@ -308,13 +308,14 @@ public final class NativeGlassMenu {
         if(shield==null||closing)return;closing=true;
         FrameLayout previous=shield;GlassSurface glass=surface;
         String command=pendingCommand,value=pendingValue;
+        String draft=command==null&&linkInput!=null?JSONObject.quote(linkInput.getText().toString()):"null";
         Runnable done=()->{
             root.removeView(previous);
             if(shield==previous){shield=null;surface=null;closing=false;pendingCommand=null;linkInput=null;}
             paletteSwatches.clear();captureCurrent();
             if(oldFocus!=null&&oldFocus.isAttachedToWindow())oldFocus.requestFocus();
             if(valid.getAsBoolean()&&!renderingFailed){
-                web.evaluateJavascript("document.getElementById('listMore').setAttribute('aria-expanded','false');window.easybookNativeGlassClosed&&window.easybookNativeGlassClosed("+(command!=null)+")",null);
+                web.evaluateJavascript("document.getElementById('listMore').setAttribute('aria-expanded','false');window.easybookNativeGlassClosed&&window.easybookNativeGlassClosed("+(command!=null)+","+draft+")",null);
                 if(command!=null)web.evaluateJavascript("window.easybookNativeGlassCommand&&window.easybookNativeGlassCommand("+JSONObject.quote(command)+","+JSONObject.quote(value==null?"":value)+")",null);
             }
         };
